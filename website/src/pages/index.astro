@@ -1,0 +1,112 @@
+---
+import paperHtml from '../content/paper.html?raw';
+import abstractHtml from '../content/abstract.html?raw';
+---
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>The Two-Axis Parameter Space: Caching an Expensive Indicator Axis Under a Cheap Threshold Axis, at Exact Result-Equivalence</title>
+  <meta name="description" content="A backtest's parameters split into an expensive indicator axis and a cheap threshold axis. Caching each indicator build once and sweeping every threshold against the cache does T-times fewer builds, verified bit-exact by an equivalence gate, at a measured 6.48x speedup." />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"
+    integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"
+    integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous"></script>
+  <script>
+    // Pandoc fragments wrap math as <span class="math inline|display">RAW TEX</span>
+    // (no \( \) delimiters), so we render the spans directly instead of using
+    // auto-render's text scanning (which both misses these spans and false-fires
+    // on stray delimiters elsewhere).
+    window.addEventListener('DOMContentLoaded', () => {
+      const go = () => document.querySelectorAll('span.math').forEach(el => {
+        let tex = el.textContent
+          .replace(/\\begin\{equation\*?\}|\\end\{equation\*?\}/g, '')
+          .replace(/\\label\{[^}]*\}/g, '')
+          .trim()
+          .replace(/^\\[(\[]/, '').replace(/\\[)\]]$/, '').trim();
+        try {
+          katex.render(tex, el, { displayMode: el.classList.contains('display'), throwOnError: false });
+        } catch (e) { /* leave raw */ }
+      });
+      (typeof katex !== 'undefined') ? go() : document.querySelector('script[src*="katex.min.js"]').addEventListener('load', go);
+    });
+  </script>
+  <style is:global>
+    :root { --ink:#1a1f29; --muted:#5b6472; --accent:#1f3b73; --rule:#e3e6ea; --bg:#fdfdfb; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--ink);
+      font:17px/1.65 Georgia, 'Times New Roman', serif; }
+    /* wide page so full-width figures fit without scaling down */
+    .wrap { max-width:1140px; margin:0 auto; padding:0 48px 80px; background:#fff;
+      box-shadow:0 0 0 1px var(--rule), 0 8px 30px rgba(0,0,0,.05); }
+    body { background:#eceef0; }
+    header { padding:56px 0 8px; }
+    h1.title { font-size:30px; line-height:1.25; margin:0 0 14px; }
+    .meta { color:var(--muted); font-size:15px; }
+    .meta a { color:var(--accent); text-decoration:none; }
+    .tagline { font-style:italic; color:var(--muted); margin:14px 0 22px; }
+    .buttons { display:flex; gap:10px; flex-wrap:wrap; margin:18px 0 8px;
+      font-family:-apple-system, 'Segoe UI', sans-serif; }
+    .btn { display:inline-block; padding:9px 16px; border-radius:7px; font-size:14.5px;
+      text-decoration:none; border:1px solid var(--accent); }
+    .btn.primary { background:var(--accent); color:#fff; }
+    .btn.ghost { color:var(--accent); background:#fff; }
+    .badge { display:inline-block; font:12.5px -apple-system, sans-serif; color:#2e6b34;
+      background:#e8f3e9; border:1px solid #cfe6d2; padding:3px 9px; border-radius:99px; margin-right:6px; }
+    .abstract { border:1px solid var(--rule); border-radius:10px; background:#fff;
+      padding:18px 22px; margin:26px 0 8px; }
+    .abstract h2 { margin:0 0 8px; font-size:16px; letter-spacing:.4px; text-transform:uppercase; color:var(--muted); }
+    hr.sep { border:none; border-top:1px solid var(--rule); margin:40px 0; }
+    article h1 { font-size:24px; margin-top:44px; }
+    article h2 { font-size:20px; margin-top:34px; }
+    article img, article embed, article object, article svg
+      { max-width:100%; height:auto; display:block; margin:18px auto; }
+    article table { border-collapse:collapse; margin:20px auto; font-size:14.5px; }
+    article th, article td { padding:5px 10px; border-bottom:1px solid var(--rule); }
+    article .citation { color:var(--accent); }
+    /* numbered reference list, PDF-like: [n] label column + hanging text */
+    article div#refs .csl-entry { display:flex; gap:10px; margin:12px 0; font-size:15.5px; }
+    article div#refs .csl-left-margin { min-width:36px; text-align:right; flex:none; }
+    article div#refs .csl-right-inline { flex:1; }
+    footer { margin-top:60px; color:var(--muted); font-size:13.5px;
+      border-top:1px solid var(--rule); padding-top:16px; }
+    .note { font:13.5px -apple-system, sans-serif; color:var(--muted);
+      background:#f4f5f7; border-radius:8px; padding:10px 14px; margin:18px 0; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div><span class="badge">reproducible research</span><span class="badge">arXiv cs.PF</span><span class="badge">arXiv-ready</span></div>
+      <h1 class="title">The Two-Axis Parameter Space: Caching an Expensive Indicator Axis Under a Cheap Threshold Axis, at Exact Result-Equivalence</h1>
+      <div class="meta">Eugen Soloviov · Independent Researcher</div>
+      <p class="tagline">Part of the "Backtests Without Illusions" series. A strategy's parameters split into an expensive indicator axis and a cheap threshold axis — cache each indicator build once and sweep every threshold against it for T-times fewer builds, verified bit-exact.</p>
+      <div class="buttons">
+        <a class="btn primary" href="https://github.com/suenot/two-axis-parameter-space">Code &amp; data on GitHub</a>
+        <a class="btn ghost" href="/main.tex">LaTeX source</a>
+      </div>
+    </header>
+
+    <section class="abstract">
+      <h2>Abstract</h2>
+      <Fragment set:html={abstractHtml} />
+    </section>
+
+    <p class="note">This is the interactive web rendering of the paper (math via KaTeX,
+    tables). The <a href="/main.tex">LaTeX source</a> is the authoritative version;
+    every number is reproducible from the
+    <a href="https://github.com/suenot/two-axis-parameter-space">open-source code and seeds</a>.</p>
+
+    <hr class="sep" />
+
+    <article>
+      <Fragment set:html={paperHtml} />
+    </article>
+
+    <footer>
+      © 2026 Eugen Soloviov · Paper text &amp; figures CC BY 4.0 · Code MIT ·
+      <a href="https://github.com/suenot/two-axis-parameter-space">github.com/suenot/two-axis-parameter-space</a>
+    </footer>
+  </div>
+</body>
+</html>

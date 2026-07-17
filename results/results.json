@@ -1,0 +1,211 @@
+{
+  "meta": {
+    "seed": 0,
+    "quick": false,
+    "python": "3.12.3",
+    "numpy": "2.5.1",
+    "dgp": {
+      "kind": "geometric_random_walk",
+      "price0": 30000.0,
+      "bar_vol": 0.0006,
+      "drift": 0.0,
+      "n": 40000,
+      "rng": "numpy default_rng(seed)"
+    },
+    "strategy": {
+      "kind": "MA-cross long/flat with separation-margin threshold",
+      "expensive_axis": "indicator lengths (fast_len, slow_len)",
+      "cheap_axis": "crossover-margin threshold (percent of price)",
+      "indicator_grid": [
+        [
+          8,
+          48
+        ],
+        [
+          8,
+          72
+        ],
+        [
+          8,
+          96
+        ],
+        [
+          8,
+          120
+        ],
+        [
+          16,
+          48
+        ],
+        [
+          16,
+          72
+        ],
+        [
+          16,
+          96
+        ],
+        [
+          16,
+          120
+        ],
+        [
+          24,
+          48
+        ],
+        [
+          24,
+          72
+        ],
+        [
+          24,
+          96
+        ],
+        [
+          24,
+          120
+        ]
+      ],
+      "threshold_range_pct": [
+        0.02,
+        0.3
+      ],
+      "execution": "one-bar-delayed at close (leak-free)"
+    },
+    "note": "Wall-clock times are pure-numpy CPU measurements and will vary by machine; the equivalence gate and the ~T scaling of the speedup are machine-invariant. Naive and cached run the SAME arithmetic, so results are bit-identical by construction -- the only difference is refusing to recompute a threshold-invariant indicator.",
+    "config": {
+      "n": 40000,
+      "n_indicator_configs": 12,
+      "T": 64,
+      "t_sweep": [
+        4,
+        8,
+        16,
+        32,
+        64,
+        128
+      ],
+      "repeat": 3
+    }
+  },
+  "per_axis_cost": {
+    "n": 40000,
+    "example_indicator_config": [
+      8,
+      48
+    ],
+    "probe_thresholds": [
+      0.048,
+      0.10399999999999998,
+      0.15999999999999998,
+      0.21599999999999991,
+      0.27199999999999996
+    ],
+    "cost_indicator_build_s": 0.0023607909970451146,
+    "cost_threshold_pass_s": 0.0006016168015776202,
+    "cost_threshold_pass_per_probe_s": [
+      0.0008122500003082678,
+      0.0006724590057274327,
+      0.0005644170014420524,
+      0.00051254199934192,
+      0.00044641600106842816
+    ],
+    "cost_ratio_ind_over_thr": 3.924077570397653,
+    "repeat": 3
+  },
+  "equivalence": {
+    "n_indicator_configs": 12,
+    "n_thresholds": 64,
+    "n_pairs": 768,
+    "equivalence_confirmed": true,
+    "equivalence_detail": {
+      "reason": "ok",
+      "n_keys": 768,
+      "mismatches": 0,
+      "first_bad": null
+    },
+    "naive_indicator_builds": 768,
+    "cached_indicator_builds": 12,
+    "naive_threshold_passes": 768,
+    "cached_threshold_passes": 768,
+    "indicator_build_ratio": 64.0,
+    "total_trades": 334996,
+    "total_pnl_pct": 5894.875594134016
+  },
+  "speedup": {
+    "n_indicator_configs": 12,
+    "n_thresholds": 64,
+    "n_pairs": 768,
+    "wall_naive_s": 3.11789991799742,
+    "wall_cached_s": 0.48097320800297894,
+    "speedup_measured": 6.482481489859013,
+    "speedup_analytic_ideal_T": 64.0,
+    "speedup_analytic_from_costs": 4.639606098129672,
+    "measured_over_analytic_cost": 1.3972051404260901,
+    "measured_over_ideal_T": 0.10128877327904708,
+    "repeat": 3
+  },
+  "speedup_scaling": {
+    "t_sweep": [
+      4,
+      8,
+      16,
+      32,
+      64,
+      128
+    ],
+    "rows": [
+      {
+        "n_thresholds": 4,
+        "wall_naive_s": 0.18282829200325068,
+        "wall_cached_s": 0.06480216699128505,
+        "speedup_measured": 2.821329910585219,
+        "speedup_analytic_ideal_T": 4.0,
+        "speedup_analytic_from_costs": 2.485628151240094
+      },
+      {
+        "n_thresholds": 8,
+        "wall_naive_s": 0.4146303339948645,
+        "wall_cached_s": 0.10701274999883026,
+        "speedup_measured": 3.874588158881972,
+        "speedup_analytic_ideal_T": 8.0,
+        "speedup_analytic_from_costs": 3.303619951364299
+      },
+      {
+        "n_thresholds": 16,
+        "wall_naive_s": 0.7774017920019105,
+        "wall_cached_s": 0.15099970799928997,
+        "speedup_measured": 5.1483661942284416,
+        "speedup_analytic_ideal_T": 16.0,
+        "speedup_analytic_from_costs": 3.9542729568277837
+      },
+      {
+        "n_thresholds": 32,
+        "wall_naive_s": 1.5051531679928303,
+        "wall_cached_s": 0.26451629199436866,
+        "speedup_measured": 5.6902096904672845,
+        "speedup_analytic_ideal_T": 32.0,
+        "speedup_analytic_from_costs": 4.386208162031332
+      },
+      {
+        "n_thresholds": 64,
+        "wall_naive_s": 2.986342293006601,
+        "wall_cached_s": 0.563904916998581,
+        "speedup_measured": 5.295825950413047,
+        "speedup_analytic_ideal_T": 64.0,
+        "speedup_analytic_from_costs": 4.639606098129672
+      },
+      {
+        "n_thresholds": 128,
+        "wall_naive_s": 6.181426252995152,
+        "wall_cached_s": 0.9587304589949781,
+        "speedup_measured": 6.447512118760724,
+        "speedup_analytic_ideal_T": 128.0,
+        "speedup_analytic_from_costs": 4.777611036731085
+      }
+    ],
+    "speedup_grows_with_T": true,
+    "measured_speedup_slope_vs_T": 0.021436394915038355,
+    "corr_measured_vs_T": 0.7751875352726535
+  }
+}

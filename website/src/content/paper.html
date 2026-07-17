@@ -1,0 +1,522 @@
+<h1 id="sec:intro">Introduction</h1>
+<p>The curse of dimensionality is usually stated as a warning: every parameter you
+add multiplies the size of the search grid, so a high-dimensional strategy is
+hopeless to sweep <span class="citation">[1]</span>. That framing prices every
+dimension identically. In a backtest, they are not identical &mdash; they differ in
+unit cost by the ratio of an indicator rebuild to a decision-rule pass, and once
+that is named the right question is not <em>how many</em> parameters but <em>how
+many expensive</em> ones.</p>
+<p>Split a strategy's parameters by what re-evaluating them forces you to
+recompute. Some parameters change the <em>indicators</em> &mdash; the feature arrays
+a decision is later made against. A moving-average length is one: change it and the
+indicator must be rebuilt across the entire price series, an
+<span class="math inline">O(np)</span> windowed pass for a window of length
+<span class="math inline">p</span> over <span class="math inline">n</span> bars.
+Other parameters change only the <em>decision rule applied to fixed indicators</em>.
+A crossover margin is one: change it and no indicator moves; you re-run a single
+<span class="math inline">O(n)</span> pass over the already-computed signal arrays,
+applying the gate and booking fills. We call the first the <em>expensive axis</em>
+and the second the <em>cheap axis</em>.</p>
+<p>The naive way to sweep a two-axis grid is a single loop: pick an
+<span class="math inline">(\text{indicator},\text{threshold})</span> pair, build the
+indicators from scratch, simulate, score, repeat. For the overwhelming majority of
+adjacent trials, that loop recomputes indicators that did not change &mdash; nudge
+the margin threshold and the moving average over tens of thousands of bars is
+bit-for-bit identical to the previous trial, because the threshold appears nowhere
+in the indicator's definition. The naive loop rebuilds it anyway. The entire
+optimization studied here is the refusal to do that: build each distinct indicator
+config once, cache its signal arrays, and sweep every threshold against the cache.
+This is memoization <span class="citation">[3]</span> keyed on the expensive axis,
+and it is correct precisely because the indicator is a pure function of the
+indicator parameters alone.</p>
+<p>Two properties make this worth a controlled study rather than a footnote. First,
+the speedup is not free of a ceiling: it is bounded by how much more one indicator
+build costs than one threshold pass, a workload-dependent ratio we measure rather
+than assume. Second, reordering a computation invites bugs, so the optimization is
+only trustworthy under a <em>gate</em>: the cached scheme must return the identical
+result &mdash; the same trades, the same PnL, on every pair &mdash; as the naive
+grid it replaces. This paper quantifies, from one seeded run, the unit cost of each
+axis and their ratio; the equivalence gate over every pair; the measured speedup
+against the analytic cost-model prediction and the ideal ceiling
+<span class="math inline">T</span>; and how the speedup scales as the threshold
+cardinality grows.</p>
+<h4 id="scope-and-honesty-constraints.">Scope and honesty constraints.</h4>
+<p>All numbers come from one seeded run of one public harness
+(<code>scripts/run_all.py</code>, methods in <code>scripts/axes.py</code>), with
+NumPy <span class="citation">[2]</span> as the only dependency. Wall-clock times are
+pure-NumPy CPU measurements and <em>will</em> vary by machine; what does not vary is
+the equivalence gate (the two schemes are bit-identical by construction) and the
+<span class="math inline">T\times</span> reduction in indicator builds (a pure
+count). The realizable wall-clock speedup on this workload is capped by the modest
+build/threshold cost ratio (<span class="math inline">3.92\times</span> here), well
+short of the <span class="math inline">T</span>-fold ideal; a heavier indicator (a
+higher-timeframe resample, a deeper composition) would push the ratio up and the
+realized speedup toward <span class="math inline">T</span>, but those magnitudes are
+not what this workload demonstrates and we do not claim them.</p>
+
+<h1 id="sec:cost">The cost model</h1>
+<h4 id="factorization.">Factorization.</h4>
+<p>Write the evaluation of one full parameter vector
+<span class="math inline">\theta=(\alpha,\tau)</span>, where
+<span class="math inline">\alpha</span> are the indicator parameters and
+<span class="math inline">\tau</span> a threshold, as two stages:
+<span class="math display">\begin{equation}
+\label{eq:factor}
+\mathrm{signals} = \mathrm{build}(\alpha), \qquad
+\mathrm{score} = \mathrm{simulate}(\mathrm{signals},\,\tau).
+\end{equation}</span> The first stage does not read <span class="math inline">\tau</span>:
+the signal arrays are a function of the indicator parameters
+<span class="math inline">\alpha</span> <em>alone</em>. This is not a lucky
+implementation detail but the load-bearing fact &mdash; it is what licenses holding
+<span class="math inline">\alpha</span> fixed, varying <span class="math inline">\tau</span>
+freely, and treating <span class="math inline">\mathrm{signals}</span> as a constant
+computed once. In the harness, <code>build_signals</code> is the expensive stage (it
+bumps an indicator-build counter) and <code>simulate</code> is the cheap stage (it
+reads <code>separation</code> straight from the cache).</p>
+<h4 id="two-schemes.">Two schemes over an <span class="math inline">I\times T</span> grid.</h4>
+<p>Let <span class="math inline">I</span> be the number of distinct indicator
+configs, <span class="math inline">T</span> the number of thresholds,
+<span class="math inline">c_{\mathrm{ind}}</span> the wall-time of one indicator
+build and <span class="math inline">c_{\mathrm{thr}}</span> that of one threshold
+pass. Both schemes perform <span class="math inline">I\cdot T</span> threshold
+passes; they differ only in how many indicator builds they perform. The naive full
+grid rebuilds inside the inner loop, doing <span class="math inline">I\cdot T</span>
+builds; the cached scheme builds each config once, doing
+<span class="math inline">I</span>:
+<span class="math display">\begin{equation}
+\label{eq:costs}
+\mathrm{cost}_{\mathrm{naive}} = I\,T\,c_{\mathrm{ind}} + I\,T\,c_{\mathrm{thr}}, \qquad
+\mathrm{cost}_{\mathrm{cached}} = I\,c_{\mathrm{ind}} + I\,T\,c_{\mathrm{thr}}.
+\end{equation}</span></p>
+<h4 id="the-speedup-identity.">The speedup identity.</h4>
+<p>Their ratio is independent of <span class="math inline">I</span>:
+<span class="math display">\begin{equation}
+\label{eq:speedup}
+\mathrm{speedup} = \frac{\mathrm{cost}_{\mathrm{naive}}}{\mathrm{cost}_{\mathrm{cached}}}
+= \frac{T\,c_{\mathrm{ind}} + T\,c_{\mathrm{thr}}}{c_{\mathrm{ind}} + T\,c_{\mathrm{thr}}}
+= T\cdot\frac{c_{\mathrm{ind}}+c_{\mathrm{thr}}}{c_{\mathrm{ind}}+T\,c_{\mathrm{thr}}}.
+\end{equation}</span> Two limits read the formula. As
+<span class="math inline">c_{\mathrm{ind}}/c_{\mathrm{thr}}\to\infty</span> (the
+indicator dominates, the whole premise of the optimization), the
+<span class="math inline">T c_{\mathrm{thr}}</span> term is negligible against
+<span class="math inline">c_{\mathrm{ind}}</span> and the speedup
+<span class="math inline">\to T</span>, the threshold cardinality: every threshold
+pass becomes nearly free and you pay only for the <span class="math inline">I</span>
+builds you could not avoid. Conversely, when
+<span class="math inline">c_{\mathrm{ind}}=c_{\mathrm{thr}}</span> the speedup is
+<span class="math inline">2T/(1+T)<2</span>: if a build costs the same as a pass
+there is almost nothing to cache. So <span class="math inline">T</span> is an
+<em>ideal ceiling</em>, approached only in proportion to how expensive the indicator
+axis is relative to the threshold axis. The realized speedup on a given workload is
+Eq.&nbsp;(3) evaluated at that workload's measured
+<span class="math inline">c_{\mathrm{ind}},c_{\mathrm{thr}}</span>; the gap between
+it and <span class="math inline">T</span> is the honest cost of the threshold passes
+you still run.</p>
+
+<h1 id="sec:gate">The equivalence gate</h1>
+<p>Reordering a computation is only sound if it changes nothing observable. The
+cached scheme computes the same set of <span class="math inline">(\alpha,\tau)</span>
+results as the naive grid, in a different order (all thresholds for one
+<span class="math inline">\alpha</span> before moving on, rather than interleaved),
+and reusing an indicator array across thresholds rather than rebuilding it. Because
+both schemes call the identical <code>build_signals</code> and <code>simulate</code>
+on the identical inputs, every result should be <em>bit-identical</em>, not merely
+close: any difference is a caching bug, not floating-point rounding.</p>
+<p>The gate makes that a hard check. For every <span class="math inline">(\alpha,\tau)</span>
+key it compares the two schemes' <code>simulate</code> outputs field by field &mdash;
+trade count, entry and exit bar indices, entry and exit prices, and PnL &mdash;
+under exact equality, and requires the key sets to match. It passes iff there are
+zero mismatches over all <span class="math inline">I\cdot T</span> pairs. The test
+suite additionally shows the gate is not vacuous: a single perturbed cached PnL is
+detected. This is the discrete, downstream invariant that certifies the speedup is a
+pure performance change: a correct cache moves no trade, so a passing gate means the
+numbers in Section&nbsp;4 were bought with ordering alone.</p>
+
+<h1 id="sec:results">Results</h1>
+<p>All results are one seeded run (seed <span class="math inline">0</span>, Python
+3.12.3, NumPy 2.5.1) of <code>scripts/run_all.py</code> on a geometric-random-walk
+close series (<span class="math inline">n=40{,}000</span>, initial price
+<span class="math inline">30{,}000</span>, per-bar log-return standard deviation
+<span class="math inline">6\times10^{-4}</span>, zero drift). The strategy is an
+MA-cross long/flat rule: an HMA-like fast moving average against a slower one,
+entered when their signed separation (in percent of price) exceeds a margin
+threshold and exited past the symmetric lower band, executed one bar delayed at the
+close (leak-free). The indicator grid is the <span class="math inline">I=12</span>
+configs <span class="math inline">(\text{fast},\text{slow})</span> with fast
+<span class="math inline">\in\{8,16,24\}</span> and slow
+<span class="math inline">\in\{48,72,96,120\}</span>; the threshold grid is
+<span class="math inline">T</span> margins evenly spaced in
+<span class="math inline">[0.02,0.30]</span> percent.</p>
+<h4 id="per-axis-unit-cost.">Per-axis unit cost.</h4>
+<p>Table&nbsp;1 times one indicator build and one threshold pass in isolation
+(warm-up discarded, best-of-repeat). The build costs <span class="math inline">2.361</span>~ms
+and the pass <span class="math inline">0.602</span>~ms, a ratio of
+<span class="math inline">3.92</span>: one indicator rebuild is worth just under four
+threshold passes on this workload. This modest ratio is the whole story of why the
+realized speedup lands where it does &mdash; it is the
+<span class="math inline">c_{\mathrm{ind}}/c_{\mathrm{thr}}</span> that Eq.&nbsp;(3)
+evaluates. It is also honest about the workload: a single-timeframe NumPy moving
+average is cheap; a higher-timeframe resample or a deeper indicator composition
+would raise this ratio and push the realizable speedup toward
+<span class="math inline">T</span>.</p>
+<div id="tab:cost">
+<table>
+<caption>Table 1. Per-axis unit cost (seed 0, <span class="math inline">n=40{,}000</span>,
+best-of-3, warm-up discarded). One expensive indicator build costs
+<span class="math inline">3.92\times</span> one cheap threshold pass; this ratio
+<span class="math inline">c_{\mathrm{ind}}/c_{\mathrm{thr}}</span> is what Eq.&nbsp;(3)
+turns into a speedup and what caps it below the ideal ceiling
+<span class="math inline">T</span>.</caption>
+<thead>
+<tr>
+<th style="text-align: left;">Quantity</th>
+<th style="text-align: right;">Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">cost of one indicator build <span class="math inline">c_{\mathrm{ind}}</span></td>
+<td style="text-align: right;"><span class="math inline">2.361</span>~ms</td>
+</tr>
+<tr>
+<td style="text-align: left;">cost of one threshold pass <span class="math inline">c_{\mathrm{thr}}</span></td>
+<td style="text-align: right;"><span class="math inline">0.602</span>~ms</td>
+</tr>
+<tr>
+<td style="text-align: left;">cost ratio <span class="math inline">c_{\mathrm{ind}}/c_{\mathrm{thr}}</span></td>
+<td style="text-align: right;"><span class="math inline">3.92</span></td>
+</tr>
+</tbody>
+</table>
+</div>
+<h4 id="the-equivalence-gate-and-the-build-count.">The equivalence gate and the build count.</h4>
+<p>Over the full <span class="math inline">I\times T = 12\times 64 = 768</span> grid,
+the gate confirms equivalence on all <span class="math inline">768</span> pairs with
+<span class="math inline">0</span> mismatches: the cached scheme reproduces the naive
+grid exactly (a combined <span class="math inline">334{,}996</span> trades and
+<span class="math inline">5894.88</span> total PnL percentage points, identical under
+both). Table&nbsp;2 is the honest cost account behind the speedup. Both schemes run
+<span class="math inline">768</span> threshold passes, but the naive grid performs
+<span class="math inline">768</span> indicator builds where the cached scheme
+performs <span class="math inline">12</span> &mdash; a reduction of exactly
+<span class="math inline">768/12 = 64 = T</span>. The build count is a pure integer
+tally, independent of any machine: the cached scheme provably does
+<span class="math inline">T\times</span> fewer of the expensive operation, which is
+the mechanism Eq.&nbsp;(3) prices.</p>
+<div id="tab:builds">
+<table>
+<caption>Table 2. The equivalence gate and the build account over all
+<span class="math inline">768</span> pairs (<span class="math inline">I=12</span>,
+<span class="math inline">T=64</span>, seed 0). The cached scheme is bit-identical
+to the naive grid (zero mismatches) while performing
+<span class="math inline">T=64\times</span> fewer indicator builds; both perform the
+same <span class="math inline">768</span> threshold passes. These are exact counts,
+machine-invariant.</caption>
+<thead>
+<tr>
+<th style="text-align: left;">Quantity</th>
+<th style="text-align: right;">Naive grid</th>
+<th style="text-align: right;">Cached scheme</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Indicator builds</td>
+<td style="text-align: right;"><span class="math inline">768</span></td>
+<td style="text-align: right;"><span class="math inline">12</span></td>
+</tr>
+<tr>
+<td style="text-align: left;">Threshold passes</td>
+<td style="text-align: right;"><span class="math inline">768</span></td>
+<td style="text-align: right;"><span class="math inline">768</span></td>
+</tr>
+<tr>
+<td style="text-align: left;">Indicator-build ratio (naive/cached)</td>
+<td style="text-align: right;" colspan="2"><span class="math inline">64.0</span></td>
+</tr>
+<tr>
+<td style="text-align: left;">Pairs compared</td>
+<td style="text-align: right;" colspan="2"><span class="math inline">768</span></td>
+</tr>
+<tr>
+<td style="text-align: left;">Mismatches (bit-exact)</td>
+<td style="text-align: right;" colspan="2"><span class="math inline">0</span></td>
+</tr>
+<tr>
+<td style="text-align: left;">Equivalence confirmed</td>
+<td style="text-align: right;" colspan="2">yes</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h4 id="measured-versus-analytic-speedup.">Measured versus analytic speedup.</h4>
+<p>Table&nbsp;3 places the measured wall-clock speedup next to the cost-model
+prediction and the ideal ceiling on the same <span class="math inline">768</span>-pair
+grid. The naive grid runs in <span class="math inline">3.118</span>~s, the cached
+scheme in <span class="math inline">0.481</span>~s, a measured speedup of
+<span class="math inline">6.48\times</span>. The cost model Eq.&nbsp;(3) evaluated at
+the measured <span class="math inline">c_{\mathrm{ind}},c_{\mathrm{thr}}</span>
+predicts <span class="math inline">4.64\times</span>; the ideal ceiling is
+<span class="math inline">T=64\times</span>. The measured speedup exceeds the
+cost-model prediction by a factor <span class="math inline">1.40</span> &mdash; the
+per-op costs of Table&nbsp;1, timed on single isolated calls, slightly
+<em>understate</em> the amortization the batched cached loop achieves (repeated
+builds share warm caches and code paths), so the realized speedup runs a little
+ahead of the naive-cost prediction while remaining an order of magnitude below the
+ideal <span class="math inline">T</span> (the measured/<span class="math inline">T</span>
+ratio is <span class="math inline">0.101</span>). The realizable speedup is capped,
+exactly as Section&nbsp;2 predicts, by the <span class="math inline">3.92\times</span>
+cost ratio: you cannot save more than the redundant builds were worth.</p>
+<div id="tab:speedup">
+<table>
+<caption>Table 3. Measured wall-clock speedup versus the cost-model prediction and
+the ideal ceiling (<span class="math inline">768</span> pairs,
+<span class="math inline">T=64</span>, best-of-3, seed 0). Measured
+<span class="math inline">6.48\times</span> brackets the analytic
+<span class="math inline">4.64\times</span> from Eq.&nbsp;(3) and sits an order of
+magnitude below the ideal <span class="math inline">T=64</span>, because the
+build/threshold cost ratio is only <span class="math inline">3.92</span>. Wall times
+are machine-dependent; the ratios' <em>structure</em> is not.</caption>
+<thead>
+<tr>
+<th style="text-align: left;">Quantity</th>
+<th style="text-align: right;">Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">naive grid wall time</td>
+<td style="text-align: right;"><span class="math inline">3.118</span>~s</td>
+</tr>
+<tr>
+<td style="text-align: left;">cached scheme wall time</td>
+<td style="text-align: right;"><span class="math inline">0.481</span>~s</td>
+</tr>
+<tr>
+<td style="text-align: left;">measured speedup</td>
+<td style="text-align: right;"><span class="math inline">6.48\times</span></td>
+</tr>
+<tr>
+<td style="text-align: left;">analytic speedup from costs (Eq.&nbsp;(3))</td>
+<td style="text-align: right;"><span class="math inline">4.64\times</span></td>
+</tr>
+<tr>
+<td style="text-align: left;">ideal ceiling <span class="math inline">T</span></td>
+<td style="text-align: right;"><span class="math inline">64\times</span></td>
+</tr>
+<tr>
+<td style="text-align: left;">measured / analytic-from-costs</td>
+<td style="text-align: right;"><span class="math inline">1.40</span></td>
+</tr>
+<tr>
+<td style="text-align: left;">measured / ideal <span class="math inline">T</span></td>
+<td style="text-align: right;"><span class="math inline">0.101</span></td>
+</tr>
+</tbody>
+</table>
+</div>
+<h4 id="scaling-with-the-threshold-cardinality.">Scaling with the threshold cardinality.</h4>
+<p>The mechanism predicts that the speedup grows with
+<span class="math inline">T</span>: the more thresholds share one cached indicator,
+the larger the fraction of builds that were redundant. Table&nbsp;4 sweeps
+<span class="math inline">T\in\{4,8,16,32,64,128\}</span> with the indicator grid
+held fixed. The measured speedup rises from <span class="math inline">2.82\times</span>
+at <span class="math inline">T=4</span> to <span class="math inline">6.45\times</span>
+at <span class="math inline">T=128</span>, and the cost-model prediction rises
+alongside it from <span class="math inline">2.49\times</span> to
+<span class="math inline">4.78\times</span>, both climbing toward the ideal
+<span class="math inline">T</span> they can never reach at this cost ratio. The
+empirical slope of measured speedup against <span class="math inline">T</span> is
+positive (<span class="math inline">0.021</span> per unit
+<span class="math inline">T</span>) with correlation
+<span class="math inline">0.78</span>; the growth is monotone in the endpoints and
+the harness records <code>speedup_grows_with_T</code> as true. (Individual timed
+rows carry scheduler noise &mdash; the <span class="math inline">T=64</span> row here
+reads <span class="math inline">5.30\times</span>, a separately timed run from the
+headline <span class="math inline">6.48\times</span> of Table&nbsp;3 &mdash; which is
+exactly why we report the sweep and its trend rather than lean on any single
+wall-clock number.)</p>
+<div id="tab:scaling">
+<table>
+<caption>Table 4. Speedup scaling with threshold cardinality
+<span class="math inline">T</span> (indicator grid fixed at
+<span class="math inline">I=12</span>, best-of-3, seed 0). Measured and
+analytic-from-costs speedup both grow with <span class="math inline">T</span>, toward
+the ideal ceiling <span class="math inline">T</span> they are capped below by the
+<span class="math inline">3.92\times</span> cost ratio. The measured column is
+machine-dependent; the upward trend is the machine-invariant claim.</caption>
+<thead>
+<tr>
+<th style="text-align: right;"><span class="math inline">T</span></th>
+<th style="text-align: right;">naive / cached wall (s)</th>
+<th style="text-align: right;">measured speedup</th>
+<th style="text-align: right;">analytic from costs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;"><span class="math inline">4</span></td>
+<td style="text-align: right;"><span class="math inline">0.183\ /\ 0.065</span></td>
+<td style="text-align: right;"><span class="math inline">2.82\times</span></td>
+<td style="text-align: right;"><span class="math inline">2.49\times</span></td>
+</tr>
+<tr>
+<td style="text-align: right;"><span class="math inline">8</span></td>
+<td style="text-align: right;"><span class="math inline">0.415\ /\ 0.107</span></td>
+<td style="text-align: right;"><span class="math inline">3.87\times</span></td>
+<td style="text-align: right;"><span class="math inline">3.30\times</span></td>
+</tr>
+<tr>
+<td style="text-align: right;"><span class="math inline">16</span></td>
+<td style="text-align: right;"><span class="math inline">0.777\ /\ 0.151</span></td>
+<td style="text-align: right;"><span class="math inline">5.15\times</span></td>
+<td style="text-align: right;"><span class="math inline">3.95\times</span></td>
+</tr>
+<tr>
+<td style="text-align: right;"><span class="math inline">32</span></td>
+<td style="text-align: right;"><span class="math inline">1.505\ /\ 0.265</span></td>
+<td style="text-align: right;"><span class="math inline">5.69\times</span></td>
+<td style="text-align: right;"><span class="math inline">4.39\times</span></td>
+</tr>
+<tr>
+<td style="text-align: right;"><span class="math inline">64</span></td>
+<td style="text-align: right;"><span class="math inline">2.986\ /\ 0.564</span></td>
+<td style="text-align: right;"><span class="math inline">5.30\times</span></td>
+<td style="text-align: right;"><span class="math inline">4.64\times</span></td>
+</tr>
+<tr>
+<td style="text-align: right;"><span class="math inline">128</span></td>
+<td style="text-align: right;"><span class="math inline">6.181\ /\ 0.959</span></td>
+<td style="text-align: right;"><span class="math inline">6.45\times</span></td>
+<td style="text-align: right;"><span class="math inline">4.78\times</span></td>
+</tr>
+</tbody>
+</table>
+</div>
+
+<h1 id="sec:discussion">Discussion</h1>
+<h4 id="the-curse-of-dimensionality-is-a-curse-of-expensive-dimensionality.">The curse of dimensionality is a curse of expensive dimensionality.</h4>
+<p>The size of the grid grows in the total parameter count
+<span class="citation">[1]</span>, but the <em>cost</em> of covering it grows only in
+the count of expensive dimensions. Once the axes are separated, thresholds expand
+the grid without meaningfully expanding the compute bill: each additional threshold
+is one cheap pass over arrays that never move. The honest way to reason about search
+cost is not &ldquo;how many parameters&rdquo; but &ldquo;how many expensive
+parameters, and how coarse can their grid be&rdquo; &mdash; keep the indicator grid
+small and deliberate, be lavish on the threshold axis.</p>
+<h4 id="memoize-on-the-invariant-and-only-on-the-invariant.">Memoize on the invariant, and only on the invariant.</h4>
+<p>The cache is keyed on the expensive axis alone because the indicator is a pure
+function of the indicator parameters <span class="citation">[3]</span>. The
+correctness of that key is not a convenience; it is the premise the equivalence gate
+verifies. Cache on something the threshold secretly touches &mdash; a look-ahead
+leak that peeks at the decision, say &mdash; and the gate would fire. That the gate
+passes bit-exactly on all <span class="math inline">768</span> pairs is the evidence
+that the factorization Eq.&nbsp;(1) holds for this strategy.</p>
+<h4 id="know-your-cost-ratio-before-you-quote-a-speedup.">Know your cost ratio before you quote a speedup.</h4>
+<p>The ideal ceiling <span class="math inline">T</span> is seductive and almost never
+realized. What you actually get is Eq.&nbsp;(3) at your workload's
+<span class="math inline">c_{\mathrm{ind}}/c_{\mathrm{thr}}</span>. On this
+deliberately light single-timeframe workload that ratio is
+<span class="math inline">3.92</span>, so a <span class="math inline">64</span>-threshold
+sweep buys <span class="math inline">6.5\times</span>, not
+<span class="math inline">64\times</span>. A heavier indicator would move the ratio
+and the realized speedup up together; the scaling table shows the shape of that
+climb. The number to report is the measured one at your ratio, with the ideal
+<span class="math inline">T</span> named as the ceiling it is, never as the result.</p>
+
+<h1 id="sec:limitations">Limitations</h1>
+<ul>
+<li><p><strong>Machine-dependent wall-clock.</strong> The speedup, cost-ratio, and
+timing numbers are pure-NumPy CPU measurements on one machine and will differ
+elsewhere. What is machine-invariant is the equivalence gate (bit-identical by
+construction), the indicator-build counts (<span class="math inline">768</span> vs
+<span class="math inline">12</span>, a pure tally), and the
+<span class="math inline">\sim\!T</span> <em>scaling</em> of the speedup. We report
+timings for concreteness, not as portable constants.</p></li>
+<li><p><strong>Realizable speedup capped by the cost ratio.</strong> The measured
+<span class="math inline">6.48\times</span> is far below the ideal
+<span class="math inline">T=64</span> because one indicator build costs only
+<span class="math inline">3.92\times</span> one threshold pass on this workload. This
+is a property of the (deliberately light) indicator, not a limit of the method: as
+<span class="math inline">c_{\mathrm{ind}}/c_{\mathrm{thr}}</span> grows the realized
+speedup approaches <span class="math inline">T</span>. The accompanying blog post's
+<span class="math inline">\sim\!1{,}600\times</span> cost ratio is a different,
+heavier workload (a full-year multi-timeframe engine); that magnitude is <em>not</em>
+reproduced here and is not claimed &mdash; this workload's ratio is
+<span class="math inline">\sim\!4\times</span>, which is precisely why its realized
+speedup is single-digit.</p></li>
+<li><p><strong>One synthetic DGP and one strategy family.</strong> Numbers are
+specific to a single seeded geometric-random-walk series and a single MA-cross
+long/flat strategy. The factorization and the gate generalize to any strategy whose
+features are threshold-invariant, but the specific costs and speedups are tied to
+these choices.</p></li>
+<li><p><strong>Performance, not statistics.</strong> Making the threshold axis cheap
+makes it easy to run many trials, which is a multiple-testing hazard the speedup
+does nothing to address. This paper is strictly about the compute cost and its
+correctness gate, not about how to discount a densely searched threshold grid.</p></li>
+</ul>
+
+<h1 id="sec:conclusion">Conclusion</h1>
+<p>A strategy's parameters split into an expensive indicator axis, whose values must
+be recomputed across the whole series, and a cheap threshold axis, a single pass
+over precomputed signals. Because the indicator builder never reads the threshold,
+the naive full grid recomputes a threshold-invariant quantity
+<span class="math inline">T</span> times over; caching each indicator config once and
+sweeping all thresholds against the cache removes exactly those redundant builds, at
+a speedup
+<span class="math inline">T(c_{\mathrm{ind}}+c_{\mathrm{thr}})/(c_{\mathrm{ind}}+T c_{\mathrm{thr}})</span>
+that tends to the threshold cardinality <span class="math inline">T</span> as the
+indicator cost dominates. On a seeded <span class="math inline">768</span>-pair grid
+the equivalence gate confirms the cached scheme is bit-identical to the naive grid
+on every pair, the indicator-build count falls from <span class="math inline">768</span>
+to <span class="math inline">12</span> (exactly <span class="math inline">T=64\times</span>),
+and the measured speedup is <span class="math inline">6.48\times</span> &mdash;
+bracketing the cost-model prediction of <span class="math inline">4.64\times</span>
+and far below the ideal <span class="math inline">T=64</span>, because on this light
+workload one build costs only <span class="math inline">3.92\times</span> one pass.
+The speedup grows with <span class="math inline">T</span> as the mechanism predicts.
+The lesson is to reprice the search: separate the axes, memoize on the invariant
+one, verify with an equivalence gate that the cache moved no trade, and quote the
+speedup your cost ratio actually delivers rather than the ceiling
+<span class="math inline">T</span> it can only approach.</p>
+<h4 id="reproducibility.">Reproducibility.</h4>
+<p>All numbers derive from one seeded run. <code>scripts/run_all.py</code>
+regenerates <code>results/results.json</code> from seed <span class="math inline">0</span>
+(Python 3.12.3, NumPy 2.5.1); the indicator/threshold axes, the two search schemes,
+the equivalence gate, and the cost model are in <code>scripts/axes.py</code>. The
+synthetic series is a geometric random walk from
+<code>numpy.random.default_rng(0)</code> (initial price
+<span class="math inline">30{,}000</span>, per-bar log-return standard deviation
+<span class="math inline">6\times10^{-4}</span>, zero drift,
+<span class="math inline">n=40{,}000</span>). <code>tests/</code> contains
+deterministic invariant tests for the equivalence gate, the build-count account, and
+the <span class="math inline">T</span>-scaling of the speedup. Wall-clock times will
+vary by machine; the gate and the build counts are exact and reproduce
+bit-for-bit.</p>
+
+<h1 id="references">References</h1>
+<div id="refs" class="references csl-bib-body" data-entry-spacing="1" role="list">
+<div id="ref-bergstra2012random" class="csl-entry" role="listitem">
+<div class="csl-left-margin">[1] </div><div class="csl-right-inline">James Bergstra
+and Yoshua Bengio. Random search for hyper-parameter optimization. <em>Journal of
+Machine Learning Research</em>, 13(10):281&ndash;305, 2012. Grid vs.&nbsp;random
+search over a parameter space; the standard reference for how search cost grows with
+the dimension count, the &ldquo;curse of dimensionality&rdquo; framing this paper
+re-prices per axis.</div>
+</div>
+<div id="ref-harris2020numpy" class="csl-entry" role="listitem">
+<div class="csl-left-margin">[2] </div><div class="csl-right-inline">Charles R.
+Harris, K. Jarrod Millman, St&eacute;fan J. van der Walt, Ralf Gommers, and others.
+Array programming with NumPy. <em>Nature</em>, 585:357&ndash;362, 2020. doi: <a href="https://doi.org/10.1038/s41586-020-2649-2">10.1038/s41586-020-2649-2</a>.
+NumPy provides the deterministic, seeded arithmetic (default_rng, vectorized
+windowed sums) the harness is built on; the sole runtime dependency.</div>
+</div>
+<div id="ref-michie1968memo" class="csl-entry" role="listitem">
+<div class="csl-left-margin">[3] </div><div class="csl-right-inline">Donald Michie.
+&ldquo;Memo&rdquo; functions and machine learning. <em>Nature</em>,
+218(5136):19&ndash;22, 1968. doi: <a href="https://doi.org/10.1038/218019a0">10.1038/218019a0</a>.
+Original description of memoization: caching a pure function's output keyed on its
+inputs. The cached scheme memoizes the indicator build keyed on the indicator
+(expensive) axis alone.</div>
+</div>
+</div>

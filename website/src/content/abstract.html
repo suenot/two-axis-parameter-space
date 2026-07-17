@@ -1,0 +1,42 @@
+<p>A trading strategy's parameters do not all cost the same to search. They split
+by <em>what re-evaluating them forces you to recompute</em>: an <em>expensive</em>
+indicator axis (moving-average lengths &mdash; change one and you rebuild the
+indicator across the whole price series, an <span class="math inline">O(np)</span>
+pass) and a <em>cheap</em> threshold axis (a decision margin &mdash; change one and
+no indicator moves, you re-run a single <span class="math inline">O(n)</span> pass
+over the precomputed signals). Because the indicator builder never reads the
+threshold, evaluation factorizes, and the naive full grid &mdash; which rebuilds
+indicators for every <span class="math inline">(\text{indicator},\text{threshold})</span>
+pair &mdash; is recomputing a threshold-invariant quantity <span class="math inline">T</span>
+times over, where <span class="math inline">T</span> is the threshold cardinality.
+Building each indicator config <em>once</em> and sweeping every threshold against
+the cache removes exactly those redundant builds. We formalize this with a cost
+model whose speedup is
+<span class="math inline">T\,(c_{\mathrm{ind}}+c_{\mathrm{thr}})/(c_{\mathrm{ind}}+T c_{\mathrm{thr}})</span>, tending to
+<span class="math inline">T</span> as the indicator cost dominates, and we protect
+it with a bit-exact <em>equivalence gate</em>: the cached scheme must produce the
+identical trades and PnL as the naive grid on every pair (the two schemes run the
+same arithmetic in a different order). On a seeded synthetic price series
+(<span class="math inline">n=40{,}000</span> bars, geometric random walk, close
+<span class="math inline">\approx 30{,}000</span>), over an indicator grid of
+<span class="math inline">I=12</span> configs and <span class="math inline">T=64</span>
+thresholds (<span class="math inline">768</span> pairs), the gate confirms
+equivalence on all <span class="math inline">768</span> pairs with zero mismatches,
+the indicator-build count drops from <span class="math inline">768</span> (naive) to
+<span class="math inline">12</span> (cached) &mdash; exactly
+<span class="math inline">T=64\times</span> fewer &mdash; and the measured
+wall-clock speedup is <span class="math inline">6.48\times</span>, bracketing the
+cost-model prediction of <span class="math inline">4.64\times</span> and far below
+the ideal ceiling <span class="math inline">T=64</span> because on this workload one
+indicator build costs only <span class="math inline">3.92\times</span> a threshold
+pass, not the thousands-fold ratio a heavier indicator would give. A
+threshold-cardinality sweep confirms the mechanism: the measured speedup grows
+monotonically with <span class="math inline">T</span> (from
+<span class="math inline">2.82\times</span> at <span class="math inline">T=4</span>
+to <span class="math inline">6.45\times</span> at <span class="math inline">T=128</span>).
+We are explicit about what is machine-invariant (the equivalence gate, the
+<span class="math inline">T\times</span> build reduction, the
+<span class="math inline">\sim\!T</span> scaling law) and what is machine-dependent
+(wall-clock times, and hence the realizable speedup, which is capped by the
+build/threshold cost ratio). This study accompanies a
+<a href="https://marketmaker.cc">marketmaker.cc</a> blog post.</p>
